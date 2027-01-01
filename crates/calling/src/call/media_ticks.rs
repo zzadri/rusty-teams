@@ -122,15 +122,33 @@ pub(super) async fn on_stats(
         timeline.record("rename failed", "no answer");
         control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));
     }
-    if s.caption_deadline
-        .is_some_and(|deadline| Instant::now() >= deadline)
+    if let Some(deadline) = s.caption_deadline
+        && let Some(state) = s.caption_flow.check_start(
+            s.roster.caption_bot(),
+            s.current.data_channel.is_some(),
+            Instant::now() >= deadline,
+        )
     {
         s.caption_deadline = None;
-        s.caption_flow.failed();
-        timeline.record("captions", "did not start in time");
-        control.send(CallUpdate::Captions(CaptionState::Failed(
-            "Captions did not start".into(),
-        )));
+        if state != CaptionState::On {
+            timeline.record("captions", "did not start in time");
+            run_bot_steps(
+                BotJob::Captions,
+                &mut s.caption_flow,
+                &s.roster,
+                &s.remote,
+                &s.links,
+                s.meeting_chat.as_deref(),
+                &RecordingPlan::default(),
+                s.current.data_channel.is_some(),
+                &mut s.bot_pending,
+                control,
+                timeline,
+            )
+            .await;
+            s.caption_flow.failed();
+        }
+        control.send(CallUpdate::Captions(state));
     }
     if let Some(start) = s.capture_notice.due(
         &s.recording_status,

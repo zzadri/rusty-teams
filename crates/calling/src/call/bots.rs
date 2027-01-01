@@ -120,12 +120,13 @@ pub(super) async fn run_bot_steps(
     links: &CallbackLinks,
     meeting_chat: Option<&str>,
     plan: &RecordingPlan,
+    has_channel: bool,
     bot_pending: &mut bool,
     control: &CallControl,
     timeline: &Timeline,
 ) {
     let is_active: fn(&crate::roster::CaptionBot) -> bool = match job {
-        BotJob::Captions => |bot| bot.active,
+        BotJob::Captions => captions_active(has_channel),
         BotJob::Recording => |bot| bot.recording,
     };
     let fail = |flow: &mut CaptionFlow, reason: &str| {

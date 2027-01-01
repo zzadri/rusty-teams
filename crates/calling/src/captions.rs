@@ -374,7 +374,16 @@ pub enum CaptionStep {
     Wait,
 }
 
-#[derive(Default)]
+/// Without a channel for their text, captions that run are not on for the user.
+pub fn captions_active(has_channel: bool) -> fn(&CaptionBot) -> bool {
+    if has_channel {
+        |bot| bot.active
+    } else {
+        |_| false
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct CaptionFlow {
     wanted: bool,
     bot_requested: bool,
@@ -414,6 +423,32 @@ impl CaptionFlow {
 
     pub fn text_arrived(&mut self) -> bool {
         self.wanted && self.started && !std::mem::replace(&mut self.reported, true)
+    }
+
+    /// `true` once, when the bot runs.
+    fn turned_on(&mut self, bot: Option<&CaptionBot>) -> bool {
+        self.wanted
+            && self.started
+            && bot.is_some_and(|bot| bot.active)
+            && !std::mem::replace(&mut self.reported, true)
+    }
+
+    /// What to say about a start that is not done yet. Its text needs a data channel, which a
+    /// one-to-one call gets only with a new connection.
+    pub fn check_start(
+        &mut self,
+        bot: Option<&CaptionBot>,
+        has_channel: bool,
+        overdue: bool,
+    ) -> Option<CaptionState> {
+        if has_channel && self.turned_on(bot) {
+            return Some(CaptionState::On);
+        }
+        overdue.then(|| {
+            // What was started is stopped by the next step.
+            self.want(false);
+            CaptionState::Failed("Captions did not start".into())
+        })
     }
 
     pub fn failed(&mut self) {
@@ -490,6 +525,43 @@ mod tests {
         );
         flow.stop();
         assert_eq!(flow.next_for(Some(&present), active), CaptionStep::Stop);
+    }
+
+    #[test]
+    fn captions_without_a_channel_for_their_text_never_say_they_are_on() {
+        let present = bot(true, true);
+        let mut flow = CaptionFlow::default();
+        flow.want(true);
+        assert_eq!(
+            flow.check_start(Some(&present), true, false),
+            None,
+            "not started"
+        );
+        assert_eq!(
+            flow.next_for(Some(&present), captions_active(false)),
+            CaptionStep::Start
+        );
+        assert_eq!(
+            flow.next_for(Some(&present), captions_active(false)),
+            CaptionStep::Wait
+        );
+        assert_eq!(flow.check_start(Some(&present), false, false), None);
+        assert!(!flow.on());
+        // The call got a new connection, with a channel.
+        let mut moved = flow.clone();
+        assert_eq!(
+            moved.check_start(Some(&present), true, true),
+            Some(CaptionState::On)
+        );
+        assert_eq!(moved.check_start(Some(&present), true, false), None);
+        assert!(matches!(
+            flow.check_start(Some(&present), false, true),
+            Some(CaptionState::Failed(_))
+        ));
+        assert_eq!(
+            flow.next_for(Some(&present), captions_active(false)),
+            CaptionStep::Stop
+        );
     }
 
     #[test]
